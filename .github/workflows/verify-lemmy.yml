@@ -1,0 +1,61 @@
+name: Verify the Lemmy submission
+
+on:
+  push:
+    branches: [verify-lemmy-submission]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: umbrelOS 2.0.1 (${{ matrix.arch }}, ${{ matrix.mode }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            mode: local
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            mode: public
+    timeout-minutes: 30
+    env:
+      LEMMY_TEST_MODE: ${{ matrix.mode }}
+    steps:
+      - name: Check out the submitted app
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check out the Lemmy integration tests
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: dennysubke/dennys-umbrel-app-store
+          ref: 7a3d7648b66424a22b52f6c6bda386ca23088271
+          path: fixture
+          sparse-checkout: .github/tests
+          persist-credentials: false
+      - name: Point the tests at the official app ID
+        run: |
+          git diff --exit-code 48bf6d37281a996179e26ccc5140f90ccdf5ee32 HEAD -- lemmy
+          mkdir -p .github/tests/putzonaut
+          cp -a fixture/.github/tests/lemmy .github/tests/
+          cp fixture/.github/tests/putzonaut/umbrel-git-server.cjs .github/tests/putzonaut/
+          sed -i -e 's/denny-lemmy/lemmy/g' -e 's|ghcr.io/getumbrel/umbrelos:2\.0\.0|ghcr.io/getumbrel/umbrelos:2.0.1|' .github/tests/lemmy/host.sh
+          printf 'id: lemmy\nname: Lemmy integration test\n' > umbrel-app-store.yml
+      - name: Boot umbrelOS and install Lemmy
+        run: bash .github/tests/lemmy/host.sh install
+      - name: Choose an address, sign in, post, reply and upload an image
+        run: python3 .github/tests/lemmy/forum.py create
+      - name: Restart through Umbrel and check that discussions and images persist
+        run: |
+          docker exec lemmy-host umbreld client apps.stop.mutate --appId lemmy
+          docker exec lemmy-host sh -ec 'cd /home/umbrel/umbrel/app-data/lemmy && rm -f -- nginx.conf setup.cjs setup.html'
+          docker exec lemmy-host umbreld client apps.start.mutate --appId lemmy
+          python3 .github/tests/lemmy/forum.py verify
+      - name: Show container state on failure
+        if: failure()
+        run: docker exec lemmy-host docker ps -a --filter label=com.docker.compose.project=lemmy
