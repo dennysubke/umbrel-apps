@@ -1,0 +1,78 @@
+name: Verify the Pixelfed submission
+
+on:
+  push:
+    branches: [verify-pixelfed-submission]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: umbrelOS 2.0.1 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out the submitted Pixelfed package
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: c9de9b7e17d642c91e603082ea2d585677333eeb
+          persist-credentials: false
+
+      - name: Check out the Pixelfed integration tests
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: dennysubke/dennys-umbrel-app-store
+          ref: 7a3d7648b66424a22b52f6c6bda386ca23088271
+          path: fixture
+          sparse-checkout: |
+            .github/tests/pixelfed
+            .github/tests/putzonaut
+          persist-credentials: false
+
+      - name: Point the integration tests at the official app ID
+        run: |
+          mkdir -p .github/tests/putzonaut
+          cp -a fixture/.github/tests/pixelfed .github/tests/
+          cp fixture/.github/tests/putzonaut/umbrel-git-server.cjs .github/tests/putzonaut/
+          sed -i 's/denny-pixelfed/pixelfed/g' .github/tests/pixelfed/host.sh
+          printf 'id: pixelfed\nname: Pixelfed integration test\n' > umbrel-app-store.yml
+
+      - name: Boot a disposable umbrelOS host
+        run: |
+          docker run -d --name pixelfed-host --hostname umbrel --privileged --network host --cgroupns host \
+            --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            -v /home/umbrel/umbrel -v /var/lib/docker -v /var/lib/containerd \
+            ghcr.io/getumbrel/umbrelos:2.0.1 /sbin/init
+
+      - name: Install Pixelfed through Umbrel and check the HTTPS login page
+        run: bash .github/tests/pixelfed/host.sh install
+
+      - name: Prepare the browser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pixelfed-browser"
+          "$RUNNER_TEMP/pixelfed-browser/bin/python" -m pip install playwright==1.55.0
+          "$RUNNER_TEMP/pixelfed-browser/bin/python" -m playwright install --with-deps chromium
+
+      - name: Sign in, upload photos and publish a two-photo album
+        run: '"$RUNNER_TEMP/pixelfed-browser/bin/python" .github/tests/pixelfed/browser.py create'
+
+      - name: Restart through Umbrel and verify saved media and the OAuth key
+        run: |
+          bash .github/tests/pixelfed/host.sh restart
+          "$RUNNER_TEMP/pixelfed-browser/bin/python" .github/tests/pixelfed/browser.py reopen
+
+      - name: Check WebFinger after setting a public domain
+        run: bash .github/tests/pixelfed/host.sh public
+
+      - name: Show container state on failure
+        if: failure()
+        run: docker exec pixelfed-host docker ps -a --filter label=com.docker.compose.project=pixelfed
