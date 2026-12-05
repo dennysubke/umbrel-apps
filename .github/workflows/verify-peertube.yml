@@ -1,0 +1,57 @@
+name: Verify the PeerTube submission
+on:
+  push:
+    branches: [verify-peertube-submission]
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: umbrelOS 2.0.1 (${{ matrix.arch }}, ${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            mode: local
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            mode: public
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      PEERTUBE_TEST_MODE: ${{ matrix.mode }}
+    steps:
+      - name: Check out the PeerTube package
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - name: Check out the community integration tests
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: dennysubke/dennys-umbrel-app-store
+          ref: 9d30cd4e675a26a32b761ae8768d4bc6072d4be5
+          path: fixture
+          sparse-checkout: .github/tests
+          persist-credentials: false
+      - name: Point the integration tests at the official app ID
+        run: |
+          mkdir -p .github/tests/putzonaut
+          cp -a fixture/.github/tests/peertube .github/tests/
+          cp fixture/.github/tests/putzonaut/umbrel-git-server.cjs .github/tests/putzonaut/
+          sed -i 's/denny-peertube/peertube/g' .github/tests/peertube/{host.sh,videos.py}
+          printf 'id: peertube\nname: PeerTube integration test\n' > umbrel-app-store.yml
+      - name: Install PeerTube and check the credentials and storage mounts
+        run: bash .github/tests/peertube/host.sh install
+      - name: Sign in, upload a film, check HLS playback and broadcast over RTMP
+        run: python3 .github/tests/peertube/videos.py create
+      - name: Restart through Umbrel and verify that the channel and film persist
+        run: |
+          docker exec peertube-host umbreld client apps.stop.mutate --appId peertube
+          docker exec peertube-host sh -ec 'cd /home/umbrel/umbrel/app-data/peertube && rm -f nginx.conf setup.cjs setup.html'
+          docker exec peertube-host umbreld client apps.start.mutate --appId peertube
+          python3 .github/tests/peertube/videos.py verify
+      - name: Show container state on failure
+        if: failure()
+        run: docker exec peertube-host docker ps -a --filter label=com.docker.compose.project=peertube
