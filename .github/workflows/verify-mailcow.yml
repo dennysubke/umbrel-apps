@@ -1,0 +1,79 @@
+name: Verify the isolated mailcow package
+on:
+  push:
+    branches: [verify-mailcow-6497]
+permissions:
+  contents: read
+jobs:
+  install:
+    name: umbrelOS 2.0.1 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    steps:
+      - name: Check out verification scripts
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - name: Check out exact PR package
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: e63a907945156387a5261688ae84783887e7a660
+          path: candidate
+          sparse-checkout: mailcow
+          persist-credentials: false
+      - name: Get the local Git store fixture
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: dennysubke/dennys-umbrel-app-store
+          ref: 7a3d7648b66424a22b52f6c6bda386ca23088271
+          path: fixture
+          sparse-checkout: .github/tests/putzonaut
+          persist-credentials: false
+      - name: Boot a disposable umbrelOS host
+        run: |
+          echo '127.0.0.1 umbrel.local' | sudo tee -a /etc/hosts
+          docker run -d --name mailcow-host --hostname umbrel --privileged --network host --cgroupns host \
+            --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            -v /home/umbrel/umbrel -v /var/lib/docker -v /var/lib/containerd \
+            ghcr.io/getumbrel/umbrelos:2.0.1 /sbin/init
+      - name: Install mailcow through Umbrel
+        run: bash .github/tests/mailcow/host.sh install
+      - name: Verify daemon isolation, real API operations and scheduled jobs
+        run: bash .github/tests/mailcow/management.sh
+      - name: Verify the real remote address survives both network layers
+        run: bash .github/tests/mailcow/source-ip.sh
+      - name: Prepare browser and disposable mailbox password
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mailcow-browser"
+          "$RUNNER_TEMP/mailcow-browser/bin/python" -m pip install playwright==1.55.0
+          "$RUNNER_TEMP/mailcow-browser/bin/python" -m playwright install --with-deps chromium
+          (umask 077; openssl rand -hex 24 | sed 's/$/aA1!/' > "$RUNNER_TEMP/mailcow-password")
+      - name: Use protected admin, SOGo webmail, SMTP and IMAP
+        run: '"$RUNNER_TEMP/mailcow-browser/bin/python" .github/tests/mailcow/mail.py create < "$RUNNER_TEMP/mailcow-password"'
+      - name: Load a new disposable certificate via the upstream ACME reload path
+        run: bash .github/tests/mailcow/certificates.sh
+      - name: Change the public hostname and restart through Umbrel
+        run: bash .github/tests/mailcow/host.sh restart
+      - name: Reopen the mailbox and verify the message and TLS material persisted
+        run: |
+          "$RUNNER_TEMP/mailcow-browser/bin/python" .github/tests/mailcow/mail.py reopen < "$RUNNER_TEMP/mailcow-password"
+          bash .github/tests/mailcow/certificates.sh verify
+          bash .github/tests/mailcow/management.sh
+      - name: Print scoped diagnostic state on failure
+        if: failure()
+        run: |
+          source .github/tests/mailcow/helpers.sh
+          hostdocker ps -a --filter label=com.docker.compose.project=mailcow --format '{{.Names}} {{.Status}}' || true
+          inner ps -a --format '{{.Names}} {{.Status}}' || true
+          for unit in engine stack; do
+            hostdocker logs --tail 140 "mailcow_${unit}_1" 2>&1 | grep -Ei 'fatal|denied|error|fail|unhealthy|not found|waiting|no space' | grep -Eiv 'password|secret|token|key|cookie|authorization|DBPASS|REDISPASS' | tail -28 || true
+          done
+          df -h / | tail -1

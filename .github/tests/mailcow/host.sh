@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+source .github/tests/mailcow/helpers.sh
+if [[ $1 == install ]]; then
+  for attempt in $(seq 1 120); do
+    if umbrel user.exists.query >/dev/null 2>&1; then break; fi
+    sleep 3
+  done
+  umbrel user.register.mutate --name Mailcow --password disposable-mailcow-host >/dev/null
+  store="$RUNNER_TEMP/mailcow-store"
+  repo="$store/repositories/umbrel-apps.git"
+  mkdir -p "$repo"
+  cp -a candidate/mailcow "$repo/"
+  printf 'id: mailcow\nname: mailcow verification\n' > "$repo/umbrel-app-store.yml"
+  git -C "$repo" init -q --initial-branch=main
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=CI -c user.email=ci@example.invalid commit -qm 'Test submitted mailcow package'
+  npm install --prefix "$store" --ignore-scripts --no-audit --no-fund node-git-server@1.0.0
+  node fixture/.github/tests/putzonaut/umbrel-git-server.cjs "$store" &
+  server_pid=$!
+  trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+  for attempt in $(seq 1 30); do [[ ! -s "$store/url" ]] || break; sleep 1; done
+  umbrel appStore.addRepository.mutate --url "$(cat "$store/url")" >/dev/null
+  umbrel apps.install.mutate --appId mailcow
+else
+  umbrel apps.setSettings.mutate --appId mailcow --environment '[{"name":"MAILCOW_HOSTNAME","value":"mail.example.org"}]' >/dev/null
+  umbrel apps.stop.mutate --appId mailcow
+  umbrel apps.start.mutate --appId mailcow
+fi
+# The public TLS socket uses mailcow authentication. The dashboard has a second, Umbrel login.
+for attempt in $(seq 1 240); do
+  if curl -fkSs --max-time 8 https://127.0.0.1:12443/admin/ -o "$RUNNER_TEMP/mailcow-login.html" 2>/dev/null &&
+    grep -q 'name="login_user"' "$RUNNER_TEMP/mailcow-login.html"; then break; fi
+  if (( attempt % 15 == 0 )); then echo "Waiting for mailcow admin, attempt $attempt"; fi
+  [[ $attempt -lt 240 ]] || exit 1
+  sleep 3
+done
+redirect=$(curl -ksS -o /dev/null -w '%{redirect_url}' https://umbrel.local:12480/admin/)
+[[ "$redirect" == *'/app-auth?'* ]]
+umbrel apps.list.query | jq -e 'any(.[]; .id == "mailcow" and .port == 12480 and .requiresHttps)' >/dev/null
+if [[ $1 == restart ]]; then
+  for service in php-fpm sogo dovecot postfix nginx acme watchdog; do
+    [[ "$(in_service "$service-mailcow" printenv MAILCOW_HOSTNAME)" == mail.example.org ]]
+  done
+fi
+in_service acme-mailcow sh -c 'echo mailcow-challenge > /var/www/acme/umbrel-ci'
+[[ "$(curl -fsS http://127.0.0.1:12481/.well-known/acme-challenge/umbrel-ci)" == mailcow-challenge ]]
+[[ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:12481/admin)" == 308 ]]
+echo 'Verified dashboard auth redirect, mailcow login, HTTP-01 and public HTTPS'
