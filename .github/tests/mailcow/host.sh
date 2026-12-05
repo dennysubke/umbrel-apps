@@ -26,11 +26,17 @@ else
   umbrel apps.stop.mutate --appId mailcow
   umbrel apps.start.mutate --appId mailcow
 fi
-# The public TLS socket uses mailcow authentication. The dashboard has a second, Umbrel login.
+# Use the LAN hostname so that SNI, HTTP Host and canonical redirects match a real client.
+# The direct TLS endpoint uses mailcow credentials. The dashboard adds the Umbrel login.
 for attempt in $(seq 1 240); do
-  if curl -fkSs --max-time 8 https://127.0.0.1:12443/admin/ -o "$RUNNER_TEMP/mailcow-login.html" 2>/dev/null &&
-    grep -q 'name="login_user"' "$RUNNER_TEMP/mailcow-login.html"; then break; fi
-  if (( attempt % 15 == 0 )); then echo "Waiting for mailcow admin, attempt $attempt"; fi
+  status=$(curl -ksSL --noproxy '*' --resolve umbrel.local:12443:127.0.0.1 --max-time 8 \
+    https://umbrel.local:12443/admin/ -o "$RUNNER_TEMP/mailcow-login.html" -w '%{http_code}' || true)
+  if [[ "$status" == 200 ]] && grep -q 'name="login_user"' "$RUNNER_TEMP/mailcow-login.html"; then break; fi
+  if (( attempt % 15 == 0 )); then
+    echo "Waiting for mailcow admin, attempt $attempt (HTTP $status)"
+    hostdocker ps -a --filter label=com.docker.compose.project=mailcow --format '{{.Names}} {{.Status}}' || true
+    inner ps -a --format '{{.Names}} {{.Status}}' 2>/dev/null || true
+  fi
   [[ $attempt -lt 240 ]] || exit 1
   sleep 3
 done

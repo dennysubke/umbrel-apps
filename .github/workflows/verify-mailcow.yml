@@ -25,7 +25,7 @@ jobs:
       - name: Check out exact PR package
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          ref: e63a907945156387a5261688ae84783887e7a660
+          ref: 095bc5f7f42554ae5e75a693c5143fd919e6c479
           path: candidate
           sparse-checkout: mailcow
           persist-credentials: false
@@ -75,5 +75,10 @@ jobs:
           inner ps -a --format '{{.Names}} {{.Status}}' || true
           for unit in engine stack; do
             hostdocker logs --tail 140 "mailcow_${unit}_1" 2>&1 | grep -Ei 'fatal|denied|error|fail|unhealthy|not found|waiting|no space' | grep -Eiv 'password|secret|token|key|cookie|authorization|DBPASS|REDISPASS' | tail -28 || true
+          done
+          for unit in nginx php-fpm unbound mysql netfilter; do
+            instance=$(service_id "$unit-mailcow") || continue
+            [[ -n "$instance" ]] || continue
+            inner logs --tail 70 "$instance" 2>&1 | grep -Ei 'fatal|denied|error|fail|unhealthy|not found|waiting|no space' | grep -Eiv 'password|secret|token|key|cookie|authorization|DBPASS|REDISPASS' | tail -9 || true
           done
           df -h / | tail -1
