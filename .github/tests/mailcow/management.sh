@@ -2,8 +2,11 @@
 source .github/tests/mailcow/helpers.sh
 
 test "$(hostdocker info --format '{{.ID}}')" != "$(inner info --format '{{.ID}}')"
-test "$(inner info --format '{{.Driver}}')" = native
+test "$(inner info --format '{{.Driver}}')" = fuse-overlayfs
 docker exec mailcow-host du -sh /home/umbrel/umbrel/app-data/mailcow/data/engine
+size_kib=$(docker exec mailcow-host du -sk /home/umbrel/umbrel/app-data/mailcow/data | cut -f1)
+(( size_kib < 20 * 1024 * 1024 ))
+echo "Complete app data uses $size_kib KiB in this installation"
 test "$(docker exec mailcow-host stat -Lc '%d:%i' /var/run/docker.sock)" != "$(hostdocker exec mailcow_engine_1 stat -Lc '%d:%i' /run/mailcow-engine/api.sock)"
 test "$(docker exec mailcow-host readlink /proc/self/ns/net)" != "$(hostdocker exec mailcow_engine_1 readlink /proc/self/ns/net)"
 if docker exec mailcow-host ip link show br-mailcow >/dev/null 2>&1; then echo 'mailcow bridge on the outer host' >&2; exit 1; fi
@@ -19,6 +22,7 @@ done
 # Only the two upstream components receive the project engine socket.
 for service in dockerapi-mailcow ofelia-mailcow; do
   inner inspect "$(service_id "$service")" | jq -e '.[0].Mounts | any(.[]; .Destination == "/var/run/docker.sock" and .Source == "/run/mailcow-engine/api.sock")' >/dev/null
+  inner inspect "$(service_id "$service")" | jq -e '.[0].HostConfig.LogConfig | .Type == "json-file" and .Config["max-size"] == "10m" and .Config["max-file"] == "10"' >/dev/null
 done
 expected="$RUNNER_TEMP/mailcow-expected-services"
 actual="$RUNNER_TEMP/mailcow-api-services"
