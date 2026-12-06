@@ -23,12 +23,16 @@ jobs:
           private() { outer exec test-engine docker --host=unix:///run/private/api.sock "$@"; }
           directory=/home/umbrel/umbrel/app-data/mailcow/data/engine
           docker exec mailcow-host mkdir -p "$directory"
-          outer run -d --privileged --name test-engine --network bridge \
+          outer run -d --privileged --name test-engine --network bridge --tmpfs /run/private \
             -v "$directory:/var/lib/docker" \
             docker:29.10.1-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679 \
             dockerd --host=unix:///run/private/api.sock --feature=containerd-snapshotter=false --storage-driver=overlay2 \
             --bip=10.60.0.1/24 --default-address-pool=base=10.61.0.0/16,size=24 --userland-proxy=false
-          for n in {1..35}; do private info >/dev/null 2>&1 && break; sleep 2; done
+          for n in {1..35}; do
+            private info >/dev/null 2>&1 && break
+            [[ "$(outer inspect -f '{{.State.Running}}' test-engine)" == true ]] || break
+            sleep 2
+          done
           outer logs --tail 18 test-engine
           test "$(private info --format '{{.Driver}}')" = overlay2
           for ref in \
