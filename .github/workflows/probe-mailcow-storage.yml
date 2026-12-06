@@ -16,17 +16,18 @@ jobs:
             -v /home/umbrel/umbrel -v /var/lib/docker -v /var/lib/containerd \
             ghcr.io/getumbrel/umbrelos:2.0.1 /sbin/init
           for n in {1..120}; do docker exec mailcow-host docker info >/dev/null 2>&1 && break; sleep 2; done
-      - name: Unpack and start mailcow images with classic overlay2
+      - name: Unpack and start mailcow images with fuse-overlayfs
         run: |
           set -euo pipefail
           outer() { docker exec mailcow-host docker "$@"; }
           private() { outer exec test-engine docker --host=unix:///run/private/api.sock "$@"; }
           directory=/home/umbrel/umbrel/app-data/mailcow/data/engine
           docker exec mailcow-host mkdir -p "$directory"
-          outer run -d --privileged --name test-engine --network bridge --tmpfs /run/private \
+          outer run -d --privileged --user 0:0 --name test-engine --network bridge --tmpfs /run/private \
+            --tmpfs /home/rootless/.local/share/docker \
             -v "$directory:/var/lib/docker" \
-            docker:29.10.1-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679 \
-            dockerd --host=unix:///run/private/api.sock --feature=containerd-snapshotter=false --storage-driver=overlay2 \
+            docker:29.10.1-dind-rootless@sha256:5e9c9ba41ba85de700f2b27e8fca05e85c05c68a5412ac7fd790b07fe039262f \
+            dockerd --host=unix:///run/private/api.sock --feature=containerd-snapshotter=false --storage-driver=fuse-overlayfs \
             --bip=10.60.0.1/24 --default-address-pool=base=10.61.0.0/16,size=24 --userland-proxy=false
           for n in {1..35}; do
             private info >/dev/null 2>&1 && break
@@ -34,7 +35,7 @@ jobs:
             sleep 2
           done
           outer logs --tail 18 test-engine
-          test "$(private info --format '{{.Driver}}')" = overlay2
+          test "$(private info --format '{{.Driver}}')" = fuse-overlayfs
           for ref in \
             redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe \
             ghcr.io/mailcow/unbound:1.26.2-1@sha256:988c091f7efaf5ca14a4f9f70e8912ef3718b1b24237ac504bd5131fd3ced026 \
