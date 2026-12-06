@@ -11,17 +11,23 @@ PY
 pin="$RUNNER_TEMP/mailcow-test-certificate"
 if [[ ${1:-rotate} == rotate ]]; then
   old=$(fingerprint 12443)
-  # This is the disposable CI installation's own certificate, not a public CA request.
-  docker exec mailcow-host bash -euc '
-    d=/home/umbrel/umbrel/app-data/mailcow/data/tls
-    stage=$(mktemp -d "$d/rotate.XXXXXXXX")
+  # Exercise the writable certificate mount from the same service that renews it.
+  in_service acme-mailcow sh -ec '
+    umask 077
+    d=/var/lib/acme
+    stage=$(mktemp -d "$d/.rotate.XXXXXXXX")
     trap '\''rm -rf -- "$stage"'\'' EXIT
-    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=mail.example.org -addext subjectAltName=DNS:mail.example.org \
-      -keyout "$stage/key.pem" -out "$stage/cert.pem" 2>/dev/null
-    install -m 600 "$stage/key.pem" "$d/key.pem"
-    install -m 644 "$stage/cert.pem" "$d/cert.pem"
+    printf "%s\n" "[req]" "prompt=no" "distinguished_name=dn" "[dn]" "CN=mail.example.org" \
+      "[leaf]" "subjectAltName=DNS:mail.example.org" > "$stage/openssl.cnf"
+    openssl genrsa -out "$stage/key.pem" 3072
+    openssl req -new -x509 -sha256 -days 2 -config "$stage/openssl.cnf" -extensions leaf \
+      -key "$stage/key.pem" -out "$stage/cert.pem"
+    chmod 644 "$stage/cert.pem"
+    mv -f "$stage/key.pem" "$d/key.pem"
+    mv -f "$stage/cert.pem" "$d/cert.pem"
     openssl x509 -in "$d/cert.pem" -outform DER | sha256sum | cut -d" " -f1
   ' > "$pin"
+  [[ $(cat "$pin") =~ ^[0-9a-f]{64}$ ]]
   test "$old" != "$(cat "$pin")"
   in_service acme-mailcow bash /srv/reload-configurations.sh
 fi
