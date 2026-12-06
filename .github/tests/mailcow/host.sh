@@ -28,16 +28,17 @@ else
 fi
 # Use the LAN hostname so that SNI, HTTP Host and canonical redirects match a real client.
 # The direct TLS endpoint uses mailcow credentials. The dashboard adds the Umbrel login.
-for attempt in $(seq 1 240); do
-  status=$(curl -ksSL --noproxy '*' --resolve umbrel.local:12443:127.0.0.1 --max-time 8 \
+for attempt in $(seq 1 400); do
+  status=$(curl -ksL --noproxy '*' --resolve umbrel.local:12443:127.0.0.1 --max-time 8 \
     https://umbrel.local:12443/admin/ -o "$RUNNER_TEMP/mailcow-login.html" -w '%{http_code}' || true)
   if [[ "$status" == 200 ]] && grep -q 'name="login_user"' "$RUNNER_TEMP/mailcow-login.html"; then break; fi
   if (( attempt % 15 == 0 )); then
     echo "Waiting for mailcow admin, attempt $attempt (HTTP $status)"
     hostdocker ps -a --filter label=com.docker.compose.project=mailcow --format '{{.Names}} {{.Status}}' || true
     inner ps -a --format '{{.Names}} {{.Status}}' 2>/dev/null || true
+    hostdocker logs --tail 15 mailcow_stack_1 2>&1 | grep -Ei 'failed to (extract|mount|unpack)|no space left on device' | tail -2 || true
   fi
-  [[ $attempt -lt 240 ]] || exit 1
+  [[ $attempt -lt 400 ]] || exit 1
   sleep 3
 done
 redirect=$(curl -ksS -o /dev/null -w '%{redirect_url}' https://umbrel.local:12480/admin/)

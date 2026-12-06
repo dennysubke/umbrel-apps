@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 source .github/tests/mailcow/helpers.sh
 fingerprint() {
-  local port=$1
-  openssl s_client -connect "127.0.0.1:$port" -servername mail.example.org </dev/null 2>/dev/null |
-    openssl x509 -outform DER | sha256sum | cut -d' ' -f1
+  python3 - "$1" <<'PY'
+import hashlib, socket, ssl, sys
+with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5) as raw:
+    with ssl._create_unverified_context().wrap_socket(raw, server_hostname="mail.example.org") as tls:
+        print(hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest())
+PY
 }
 pin="$RUNNER_TEMP/mailcow-test-certificate"
 if [[ ${1:-rotate} == rotate ]]; then
@@ -25,7 +28,7 @@ fi
 expected=$(cat "$pin")
 for port in 12443 12465 12993; do
   for attempt in $(seq 1 75); do
-    current=$(fingerprint "$port") || true
+    current=$(fingerprint "$port" 2>/dev/null) || true
     if [[ "$current" == "$expected" ]]; then break; fi
     [[ $attempt -lt 75 ]] || { echo "Wrong certificate on $port"; exit 1; }
     sleep 2

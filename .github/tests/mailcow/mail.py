@@ -27,17 +27,22 @@ app = json.loads(subprocess.check_output(
 ))
 credentials = next(row["credentials"] for row in app if row["id"] == app_id)
 origin = "https://umbrel.local:12480"
+
+
 def authenticated_page(browser):
     page = browser.new_page(ignore_https_errors=True)
-    login = page.request.post("https://umbrel.local:2000/trpc/user.login", data={"password": "disposable-mailcow-host"})
-    assert login.ok, login.status
-    assert any("UMBREL_APP_SESSION" in cookie["name"] for cookie in page.context.cookies())
+    page.goto(origin + "/admin/", wait_until="domcontentloaded")
+    page.wait_for_url(re.compile(r"^https://umbrel\.local:2000/"), timeout=30000)
+    password_input = page.locator('input[type="password"]')
+    password_input.fill("disposable-mailcow-host")
+    password_input.press("Enter")
+    page.wait_for_url(re.compile(r"^https://umbrel\.local:12480/admin/?$"), timeout=60000)
+    page.locator("#login_user").wait_for()
     return page
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
     page = authenticated_page(browser)
-    page.goto(origin + "/admin/", wait_until="domcontentloaded")
     page.locator("#login_user").fill(credentials["defaultUsername"])
     page.locator("#pass_user").fill(credentials["defaultPassword"])
     page.locator("#pass_user").press("Enter")
