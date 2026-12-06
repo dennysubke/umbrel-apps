@@ -1,5 +1,22 @@
 #!/usr/bin/env bash
 source .github/tests/mailcow/helpers.sh
+wait_for_saved_hostname() {
+  local service current attempt
+  for attempt in $(seq 1 90); do
+    for service in php-fpm sogo dovecot postfix nginx acme watchdog; do
+      current=$(in_service "$service-mailcow" printenv MAILCOW_HOSTNAME 2>/dev/null) || current=
+      [[ "$current" == mail.example.org ]] || break
+    done
+    if [[ "$current" == mail.example.org ]]; then
+      echo 'All seven hostname-dependent services are running with the saved public hostname'
+      return 0
+    fi
+    if (( attempt % 15 == 0 )); then echo "Waiting for $service to apply the hostname"; fi
+    sleep 2
+  done
+  echo "Saved hostname did not reach $service" >&2
+  return 1
+}
 if [[ $1 == install ]]; then
   for attempt in $(seq 1 120); do
     if umbrel user.exists.query >/dev/null 2>&1; then break; fi
@@ -23,8 +40,11 @@ if [[ $1 == install ]]; then
   umbrel apps.install.mutate --appId mailcow
 else
   umbrel apps.setSettings.mutate --appId mailcow --environment '[{"name":"MAILCOW_HOSTNAME","value":"mail.example.org"}]' >/dev/null
+  # Saving applies the new settings asynchronously. Verify that operation before exercising a separate stop/start.
+  wait_for_saved_hostname
   umbrel apps.stop.mutate --appId mailcow
   umbrel apps.start.mutate --appId mailcow
+  wait_for_saved_hostname
 fi
 # Use the LAN hostname so that SNI, HTTP Host and canonical redirects match a real client.
 # The direct TLS endpoint uses mailcow credentials. The dashboard adds the Umbrel login.
@@ -44,11 +64,6 @@ done
 redirect=$(curl -ksS -o /dev/null -w '%{redirect_url}' https://umbrel.local:12480/admin/)
 [[ "$redirect" == *'/app-auth?'* ]]
 umbrel apps.list.query | jq -e 'any(.[]; .id == "mailcow" and .port == 12480 and .requiresHttps)' >/dev/null
-if [[ $1 == restart ]]; then
-  for service in php-fpm sogo dovecot postfix nginx acme watchdog; do
-    [[ "$(in_service "$service-mailcow" printenv MAILCOW_HOSTNAME)" == mail.example.org ]]
-  done
-fi
 in_service acme-mailcow sh -c 'echo mailcow-challenge > /var/www/acme/umbrel-ci'
 [[ "$(curl -fsS http://127.0.0.1:12481/.well-known/acme-challenge/umbrel-ci)" == mailcow-challenge ]]
 [[ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:12481/admin)" == 308 ]]

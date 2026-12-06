@@ -23,6 +23,7 @@ done
 for service in dockerapi-mailcow ofelia-mailcow; do
   inner inspect "$(service_id "$service")" | jq -e '.[0].Mounts | any(.[]; .Destination == "/var/run/docker.sock" and .Source == "/run/mailcow-engine/api.sock")' >/dev/null
   inner inspect "$(service_id "$service")" | jq -e '.[0].HostConfig.LogConfig | .Type == "json-file" and .Config["max-size"] == "10m" and .Config["max-file"] == "10"' >/dev/null
+  [[ "$(inner inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$(service_id "$service")")" == unless-stopped ]]
 done
 expected="$RUNNER_TEMP/mailcow-expected-services"
 actual="$RUNNER_TEMP/mailcow-api-services"
