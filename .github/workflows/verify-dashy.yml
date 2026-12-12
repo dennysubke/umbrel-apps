@@ -1,0 +1,50 @@
+name: Verify the Dashy submission
+on:
+  push:
+    branches: [verify-dashy-submission]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: umbrelOS 2.0.1 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: amd64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    steps:
+      - name: Check out verification scripts
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          sparse-checkout: .github/tests/dashy
+          persist-credentials: false
+      - name: Check out the exact proposed package
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: eb84aff8fe1899d73f8e679f1a6b3627a59a4440
+          sparse-checkout: dashy
+          path: candidate
+          persist-credentials: false
+      - name: Prepare local Git server and headless Chromium
+        run: |
+          fixture="$RUNNER_TEMP/dashy"
+          npm install --prefix "$fixture" --ignore-scripts --no-audit --no-fund node-git-server@1.0.0 playwright@1.58.2
+          "$fixture/node_modules/.bin/playwright" install --with-deps --only-shell chromium
+      - name: Boot a disposable umbrelOS host
+        run: |
+          docker run -d --name dashy-host --hostname umbrel --privileged --network host --cgroupns host \
+            --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            -v /home/umbrel/umbrel -v /var/lib/docker -v /var/lib/containerd \
+            ghcr.io/getumbrel/umbrelos:2.0.1@sha256:beced44fb3b31f44330785619d93b7ee34ceb6c8e638e765375f1d3ab406a299 /sbin/init
+      - name: Install Dashy, check Umbrel login, open the dashboard and verify edits across a restart
+        run: bash .github/tests/dashy/verify.sh
+      - name: Show app container state on failure
+        if: failure()
+        run: |
+          docker exec dashy-host docker ps -a --filter label=com.docker.compose.project=dashy
+          docker exec dashy-host docker logs --tail 40 dashy_web_1 2>&1 | grep -Ei 'error|failed|listen|denied|not found' || true
