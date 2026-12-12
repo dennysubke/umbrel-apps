@@ -40,7 +40,7 @@ if [[ $1 == upgrade ]]; then
   host docker inspect teamspeak_server_1 | jq -r '.[0].Config.Env[] | select(startswith("TS3SERVER_SERVERADMIN_PASSWORD="))' | sha256sum > "$fixture/old"
   store=$(host find /home/umbrel/umbrel/app-stores/ -path '*/127-*/teamspeak' -type d | head -n1)
   [[ -n "$store" ]]
-  docker cp candidate/teamspeak/. "teamspeak-host:$store/"
+  tar -C candidate/teamspeak -cf - . | docker exec -i teamspeak-host tar -C "$store" -xf -
   umbrel appStore.registry.query | jq -e 'any(.[].apps[]; .id == "teamspeak" and .version == "3.13.9")' >/dev/null
   umbrel apps.update.mutate --appId teamspeak
   host docker inspect teamspeak_server_1 | jq -r '.[0].Config.Env[] | select(startswith("TS3SERVER_SERVERADMIN_PASSWORD="))' | sha256sum | cmp -s - "$fixture/old"
@@ -96,3 +96,21 @@ umbrel apps.start.mutate --appId teamspeak
 check
 server grep -qx persisted restart-test
 echo 'Verified package, Umbrel login, both license guards, isolated ports, binary and restart.'
+
+# Verify the unmodified manager behind the proxy, with a stub rather than an
+# accepted license or a real voice service. This namespace belongs to the UI.
+echo 'Simulating ServerQuery readiness on loopback to test the manager handover'
+host docker stop teamspeak_server_1 >/dev/null
+host docker exec -d teamspeak_ui_1 node -e 'require("net").createServer(s=>s.end()).listen(10011,"127.0.0.1")'
+for attempt in {1..25}; do
+  if client -f "$origin/" -o "$fixture/index" 2>/dev/null && grep -iq 'id=\x27\?["]*app' "$fixture/index"; then break; fi
+  sleep 1
+done
+grep -iq 'id=["]*app' "$fixture/index"
+client -f "$origin/socket.io/?EIO=4&transport=polling" | grep -q '^0{"sid":'
+host docker exec teamspeak_ui_1 node -e '
+  const dns = require("node:dns").promises
+  Promise.all(["teamspeakserver1", "teamspeak_server_1"].map(async name => {
+    if ((await dns.lookup(name)).address !== "127.0.0.1") process.exit(1)
+  }))'
+echo 'Manager UI and Socket.IO available through Umbrel. Legacy login aliases retained.'
