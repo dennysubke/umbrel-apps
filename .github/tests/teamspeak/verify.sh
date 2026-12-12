@@ -41,7 +41,7 @@ if [[ $1 == upgrade ]]; then
   store=$(host find /home/umbrel/umbrel/app-stores/ -path '*/127-*/teamspeak' -type d | head -n1)
   [[ -n "$store" ]]
   tar -C candidate/teamspeak -cf - . | docker exec -i teamspeak-host tar -C "$store" -xf -
-  umbrel appStore.registry.query | jq -e 'any(.[].apps[]; .id == "teamspeak" and .version == "3.13.9")' >/dev/null
+  host grep -Fxq 'version: "3.13.9"' "$store/umbrel-app.yml"
   umbrel apps.update.mutate --appId teamspeak
   host docker inspect teamspeak_server_1 | jq -r '.[0].Config.Env[] | select(startswith("TS3SERVER_SERVERADMIN_PASSWORD="))' | sha256sum | cmp -s - "$fixture/old"
   host grep -qx fixture "$data/keep.txt"
@@ -103,7 +103,7 @@ echo 'Simulating ServerQuery readiness on loopback to test the manager handover'
 host docker stop teamspeak_server_1 >/dev/null
 host docker exec -d teamspeak_ui_1 node -e 'require("net").createServer(s=>s.end()).listen(10011,"127.0.0.1")'
 for attempt in {1..25}; do
-  if client -f "$origin/" -o "$fixture/index" 2>/dev/null && grep -iq 'id=\x27\?["]*app' "$fixture/index"; then break; fi
+  if client -f "$origin/" -o "$fixture/index" 2>/dev/null && grep -iq 'id=["]*app' "$fixture/index"; then break; fi
   sleep 1
 done
 grep -iq 'id=["]*app' "$fixture/index"

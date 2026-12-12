@@ -49,4 +49,5 @@ jobs:
         if: failure()
         run: |
           docker exec teamspeak-host docker ps -a --filter label=com.docker.compose.project=teamspeak
+          docker exec teamspeak-host docker logs --tail 8 teamspeak_ui_1 2>&1 | grep -E "Error|listening|denied|not found|failed" || true
           docker exec teamspeak-host docker logs --tail 20 teamspeak_server_1 2>&1 | grep -E 'Error|Traceback|Downloading|File "|failed|not found' || true
