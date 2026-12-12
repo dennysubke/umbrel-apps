@@ -18,13 +18,17 @@ npm install --prefix "$fixture" --ignore-scripts --no-audit --no-fund node-git-s
 node .github/tests/txstreet/store.cjs "$fixture" &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-for attempt in {1..100}; do
-  if [[ -s $fixture/url ]] && umbrel user.exists.query >/dev/null 2>&1; then break; fi
-  sleep 2
+echo 'Waiting for the disposable umbrelOS host.'
+for attempt in {1..60}; do
+  if [[ -s $fixture/url ]] && timeout 15 docker exec street-host umbreld client user.exists.query >/dev/null 2>&1; then break; fi
+  if (( attempt % 5 == 0 )); then echo "Still waiting for the host, attempt $attempt."; fi
+  sleep 3
 done
+echo 'Registering the disposable owner.'
 TEST_PASSWORD=$(openssl rand -hex 18)
 export TEST_PASSWORD
 umbrel user.register.mutate --name Owner --password "$TEST_PASSWORD" >/dev/null
+echo 'Adding the TxStreet package to the registry.'
 umbrel appStore.addRepository.mutate --url "$(cat "$fixture/url")" >/dev/null
 
 # Preconfigure only the disposable CI installation. Never fund a real wallet.
@@ -41,9 +45,10 @@ registry_ready() {
   host sh -ec 'umbreld client appStore.registry.query > /tmp/txstreet-registry.json && cat /tmp/txstreet-registry.json' |
     jq -e '[.[].apps[].id] | contains(["bitcoin", "txstreet"])' >/dev/null
 }
-for attempt in {1..80}; do
+for attempt in {1..50}; do
   if registry_ready; then break; fi
-  sleep 2
+  if (( attempt % 5 == 0 )); then echo "Waiting for both apps, attempt $attempt."; fi
+  sleep 4
 done
 registry_ready
 echo 'Both apps are visible. Installing Bitcoin Node on a disposable chain.'

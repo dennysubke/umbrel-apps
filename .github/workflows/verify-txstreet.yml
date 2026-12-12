@@ -21,7 +21,7 @@ jobs:
       - name: Check out the exact proposed package
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          ref: 32296d61d2773ac09ffe07c6ba28e27dc5c45bb5
+          ref: c0b5c839d5cd1dcc55ef77ad2ac5704f77ef9495
           sparse-checkout: txstreet
           path: candidate
           persist-credentials: false
