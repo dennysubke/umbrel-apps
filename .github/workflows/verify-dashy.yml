@@ -26,7 +26,7 @@ jobs:
       - name: Check out the exact proposed package
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          ref: eb84aff8fe1899d73f8e679f1a6b3627a59a4440
+          ref: 3922b934f73ab6d71962c321a44ef433bc3d3373
           sparse-checkout: dashy
           path: candidate
           persist-credentials: false

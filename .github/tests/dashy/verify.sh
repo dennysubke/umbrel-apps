@@ -26,6 +26,15 @@ TEST_PASSWORD=$(openssl rand -hex 18)
 export TEST_PASSWORD
 umbrel user.register.mutate --name Dashy --password "$TEST_PASSWORD" >/dev/null
 umbrel appStore.addRepository.mutate --url "$(cat "$fixture/url")" >/dev/null
+# Umbrel starts this image before installing the first app. Report pull failures separately.
+compat=/opt/umbreld/source/modules/apps/legacy-compat/docker-compose.yml
+image=$(host cat "$compat" | grep -Eo 'ghcr.io/getumbrel/tor:[^@ ]+@sha256:[a-f0-9]{64}' || true)
+if [[ -n "$image" ]]; then
+  for attempt in 1 2 3; do
+    if host docker pull "$image"; then break; fi
+    sleep 5
+  done
+fi
 umbrel apps.install.mutate --appId dashy
 umbrel apps.details.query --appId dashy | jq -e '.port == 4445 and .version == "4.10.4"' >/dev/null
 domain=$(host busctl call org.freedesktop.Avahi / org.freedesktop.Avahi.Server GetHostNameFqdn | cut -d '"' -f2)
