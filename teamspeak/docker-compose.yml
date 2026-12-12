@@ -24,14 +24,17 @@ services:
     environment:
       JWT_SECRET: ${APP_SEED:?Missing Umbrel app seed}
       WHITELIST: 127.0.0.1,teamspeak_server_1,teamspeakserver1
-    working_dir: /app/packages/server
+    # Manager writes rotating logs under the current working directory.
+    working_dir: /tmp
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700,size=32m
     # The first-run license page uses the same port until ServerQuery starts.
     command:
       - /bin/sh
       - -ec
       - |
         until grep -q '0100007F:271B 00000000:0000 0A' /proc/net/tcp; do sleep 1; done
-        exec node app.js
+        exec node /app/packages/server/app.js
 
   server:
     # TeamSpeak ships a Linux x86-64 binary only. Use one multi-arch runtime
