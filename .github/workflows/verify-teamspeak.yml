@@ -1,0 +1,52 @@
+name: Verify TeamSpeak reactivation
+on:
+  push:
+    branches: [verify-teamspeak-reactivation]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: umbrelOS 2.0.1 (${{ matrix.run }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, run: amd64}
+          - {runner: ubuntu-24.04-arm, run: arm64}
+          - {runner: ubuntu-24.04, run: upgrade}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    steps:
+      - name: Check out verification scripts
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          sparse-checkout: .github/tests/teamspeak
+          persist-credentials: false
+      - name: Check out the exact proposed package
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: e42459593d7f1822d8ddb71f8dd5f631bd7105eb
+          sparse-checkout: teamspeak
+          path: candidate
+          persist-credentials: false
+      - name: Check out the 3.13.7 baseline
+        if: matrix.run == 'upgrade'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 17c53ae198aa099f1a9dd435deb2d84752a04b45
+          sparse-checkout: teamspeak
+          path: legacy
+          persist-credentials: false
+      - name: Boot the disposable host
+        run: |
+          docker run -d --name teamspeak-host --hostname umbrel --privileged --network host --cgroupns host \
+            --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            -v /home/umbrel/umbrel -v /var/lib/docker -v /var/lib/containerd \
+            ghcr.io/getumbrel/umbrelos:2.0.1@sha256:beced44fb3b31f44330785619d93b7ee34ceb6c8e638e765375f1d3ab406a299 /sbin/init
+      - name: Check the package, proxy, license, binary, network isolation and persistence
+        run: bash .github/tests/teamspeak/verify.sh ${{ matrix.run }}
+      - name: Report container state on failure
+        if: failure()
+        run: |
+          docker exec teamspeak-host docker ps -a --filter label=com.docker.compose.project=teamspeak
+          docker exec teamspeak-host docker logs --tail 20 teamspeak_server_1 2>&1 | grep -E 'Error|Traceback|Downloading|File "|failed|not found' || true
