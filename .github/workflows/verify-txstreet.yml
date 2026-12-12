@@ -1,0 +1,51 @@
+name: Verify the TxStreet submission
+on:
+  push:
+    branches: [verify-txstreet-submission]
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - name: Check out verification scripts
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/tests/txstreet
+      - name: Check out the exact proposed package
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 32296d61d2773ac09ffe07c6ba28e27dc5c45bb5
+          sparse-checkout: txstreet
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "24"
+      - name: Test mempool accounting, block changes and templating
+        working-directory: candidate
+        run: node --test ../.github/tests/txstreet/core.test.mjs
+      - name: Boot a disposable umbrelOS 2.0.1
+        run: |
+          docker run -d --name street-host --hostname umbrel --privileged --network host --cgroupns host \
+            --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            -v /home/umbrel/umbrel -v /var/lib/docker -v /var/lib/containerd \
+            ghcr.io/getumbrel/umbrelos:2.0.1@sha256:beced44fb3b31f44330785619d93b7ee34ceb6c8e638e765375f1d3ab406a299 /sbin/init
+      - name: Install Chromium and certificate tools
+        run: |
+          python3 -m pip install playwright==1.62.0
+          python3 -m playwright install --with-deps --only-shell chromium
+          if ! command -v certutil >/dev/null; then sudo apt-get install -y libnss3-tools; fi
+      - name: Install Bitcoin Node and TxStreet, verify a local regtest payment and restart
+        run: bash .github/tests/txstreet/verify.sh
+      - name: Inspect disposable services on failure
+        if: failure()
+        run: |
+          docker exec street-host docker ps -a --format '{{.Names}} {{.Status}}'
+          docker exec street-host docker logs --tail 25 txstreet_web_1 || true
