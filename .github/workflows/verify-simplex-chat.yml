@@ -1,0 +1,48 @@
+name: Verify the SimpleX Chat submission
+on:
+  push:
+    branches: [verify-simplex-chat-submission]
+
+permissions:
+  contents: read
+jobs:
+  install:
+    name: umbrelOS 2.0.1 (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/tests/simplex-chat
+      - name: Fetch the submitted package
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          sparse-checkout: simplex-chat
+          ref: 262226e88a17c9fab1df78fed00855a9ed42d04b
+          path: candidate
+          persist-credentials: false
+      - name: Boot umbrelOS 2.0.1
+        run: |
+          docker run -d --name simplex-chat-host --hostname umbrel --privileged --network host --cgroupns host \
+            --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            -v /home/umbrel/umbrel -v /var/lib/docker -v /var/lib/containerd \
+            ghcr.io/getumbrel/umbrelos:2.0.1@sha256:beced44fb3b31f44330785619d93b7ee34ceb6c8e638e765375f1d3ab406a299 /sbin/init
+      - name: Install browser test tools
+        run: |
+          python3 -m pip install playwright==1.62.0 pillow==12.2.0
+          # Both hosted runners have the Chromium libraries. Avoid updating unrelated APT repositories.
+          python3 -m playwright install --only-shell chromium
+          if ! command -v certutil >/dev/null; then sudo apt-get install -y libnss3-tools; fi
+      - name: Check consent for folder access, desktop input and persistence across restarts
+        run: bash .github/tests/simplex-chat/install.sh
+      - name: Show app state on failure
+        if: failure()
+        run: |
+          docker exec simplex-chat-host docker ps -a --filter label=com.docker.compose.project=simplex-chat
+          docker exec simplex-chat-host docker logs --tail 20 simplex-chat_setup_1 || true
+          docker exec simplex-chat-host docker logs --tail 60 simplex-chat_chat_1 2>&1 | cut -c1-300 || true
