@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           sparse-checkout: simplex-chat
-          ref: 262226e88a17c9fab1df78fed00855a9ed42d04b
+          ref: 4b7c618d57820f47a33f1695a0e7379099cba015
           path: candidate
           persist-credentials: false
       - name: Boot umbrelOS 2.0.1
