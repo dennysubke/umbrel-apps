@@ -1,12 +1,16 @@
 name: Verify Phoenix Server with the phoenixd app ID
 on:
+  workflow_dispatch:
   push:
     branches: [verify-phoenixd-submission]
 permissions:
   contents: read
+concurrency:
+  group: verify-phoenixd-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   lint:
-    name: Check official package and image manifests
+    name: Lint Phoenix Server and verify both image architectures
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
