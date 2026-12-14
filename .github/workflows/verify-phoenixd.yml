@@ -5,6 +5,21 @@ on:
 permissions:
   contents: read
 jobs:
+  lint:
+    name: Check official package and image manifests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: 00e36bdda2f50da8bc5846aa55517c54b0f5e27a
+          fetch-depth: 2
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: git diff --check HEAD^ HEAD
+      - run: npm run lint:apps -- phoenixd --check-images
   install:
     name: umbrelOS 2.0.1 (${{ matrix.runner }})
     strategy:
