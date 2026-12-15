@@ -117,6 +117,10 @@ check_app() {
   image=$(host docker inspect -f '{{.Image}}' "$container")
   test "$(host docker image inspect -f '{{.Architecture}}' "$image")" = "$arch"
   echo "Verified native $arch image, read-only root and persistent data mount"
+  if host docker logs "$container" 2>&1 | grep -Ei 'EACCES|EROFS|permission denied|uncaught exception|out of memory' > /dev/null; then
+    echo "Unexpected startup error in web logs" >&2
+    exit 1
+  fi
   host docker exec "$container" node -e '
     const url = process.env.MEMPOOL_API_URL;
     if (url !== "http://10.21.21.26:3006/api") process.exit(1);
@@ -128,6 +132,7 @@ check_app() {
     if host docker exec "$container" node -e 'fetch("http://127.0.0.1:3080/api/mempool").then(r=>process.exit(r.ok?0:1))' 2>/dev/null; then break; fi
     sleep 1
   done
+  test "$(host docker inspect -f '{{.RestartCount}}' "$container")" = 0
   { printf '%s\n' "$password"; jq -er '.credentials.password' "$fixture/details.json"; } |
     python3 -u .github/tests/mempool-matrix/browser.py "$domain" "$1"
   host docker exec "$container" sh -ec 'test "$(stat -c %a /data/runtime-config.json)" = 600 && test -s /data/runtime-config.json'
