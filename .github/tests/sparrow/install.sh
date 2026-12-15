@@ -66,8 +66,11 @@ certutil -A -d "sql:$HOME/.pki/nssdb" -t 'C,,' -n sparrow-umbrel-ci -i "$NODE_EX
 
 ready() {
   for attempt in {1..190}; do
-    if host docker inspect "${app}_web_1" 2>/dev/null | jq -e '.[0].State.Health.Status == "healthy"' >/dev/null; then
-      return
+    state=$(host docker inspect "$container" 2>/dev/null || echo '[]')
+    if jq -e '.[0].State.Health.Status == "healthy"' <<<"$state" >/dev/null; then return; fi
+    if jq -e '.[0].RestartCount > 2' <<<"$state" >/dev/null; then
+      echo "Sparrow failed to start after three attempts"
+      return 1
     fi
     sleep 2
   done
@@ -88,6 +91,7 @@ check_desktop() {
     (.Mounts | any(.Destination == "/config/Sparrow" and .RW)) and
     all(.Mounts[]; .Destination != "/var/run/docker.sock")' >/dev/null
   host docker logs "$container" 2>&1 | grep -F 'Verified Sparrow Wallet 2.5.7 on ' >/dev/null
+  [[ $(web printenv APP_VERSION) == "2.5.7" ]]
   web test -s "/downloads/sparrowwallet_2.5.7-1_$(web dpkg --print-architecture).deb"
   web pgrep -u 1000 -f '^/opt/sparrowwallet/bin/Sparrow --dir /config/Sparrow$' >/dev/null
   [[ $(web stat -c '%u:%a' "$profile") == 1000:700 ]]
