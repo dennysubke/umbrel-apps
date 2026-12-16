@@ -51,6 +51,7 @@ with sync_playwright() as pw:
     api = page.request
     me = api.get("/api/v1/me").json()
     assert me["admin"] and me["gate"] and not me["updates"]
+    assert me["version"].lstrip("v") == "0.5.0"
     print("Signed in through Umbrel HTTPS", me["version"], flush=True)
     if first:
         result = api.post("/api/v1/tokens", headers=headers, data={"label": "Navidrome"})
@@ -62,6 +63,7 @@ with sync_playwright() as pw:
     info = player.get(listenbrainz + "/validate-token").json()
     assert info["valid"] and info["user_name"] == "admin"
     assert player.get("/1/validate-token").json()["valid"]
+    assert player.get("/apis/listenbrainz/validate-token").json()["valid"]
     if first:
         submit = listenbrainz + "/submit-listens"
         data = {"listen_type": "single", "payload": [{

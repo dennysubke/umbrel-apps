@@ -64,7 +64,13 @@ host docker inspect "$container" | jq -e '.[0] |
   .HostConfig.ReadonlyRootfs and .Config.User == "1000:1000" and
   .HostConfig.CapDrop == ["ALL"] and any(.HostConfig.SecurityOpt[]; startswith("no-new-privileges")) and
   any(.Mounts[]; .Destination == "/data" and .RW)' >/dev/null
-[[ $(web uname -m) == "$(uname -m)" ]]
+case "$(uname -m)" in
+  x86_64) arch=amd64 ;;
+  aarch64) arch=arm64 ;;
+  *) exit 1 ;;
+esac
+image=$(host docker inspect -f '{{.Image}}' "$container")
+[[ $(host docker image inspect -f '{{.Architecture}}' "$image") == "$arch" ]]
 [[ $(web stat -c '%u:%g' /data) == 1000:1000 ]]
 web test -s /data/playtrail.db
 web printenv ONLINE_METADATA | grep -Fxq true
@@ -89,4 +95,9 @@ umbrel apps.stop.mutate --appId "$app"
 umbrel apps.start.mutate --appId "$app"
 ready
 check_ui restart
+[[ $(host docker inspect -f '{{.RestartCount}}' "$container") == 0 ]]
+if host docker logs "$container" 2>&1 | grep -Ei 'level=ERROR|panic:|fatal error:' > "$fixture/errors"; then
+  echo 'Unexpected error in Playtrail logs'
+  exit 1
+fi
 echo "Verified Playtrail login, scrobbling, ZIP backup and restart on $(uname -m)"

@@ -16,12 +16,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 5
       - name: Check the package against the official store
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run lint:apps -- playtrail --check-images
           git diff --exit-code 9f1ba20464becf8d333a82dcf48291c181d2e778 -- playtrail
+          git diff --check 43386c9c414de53b72b051a2c1a0c83e27f19750 HEAD -- playtrail
       - name: Boot a disposable umbrelOS 2.1.0 host
         run: |
           docker run -d --name playtrail-host --hostname umbrel --privileged --network host --cgroupns host \
@@ -30,8 +31,10 @@ jobs:
             ghcr.io/getumbrel/umbrelos:2.1.0@sha256:ce968a0877d49e58ad3fc87fa9d4ce38ad7930cc4957c635c7f28046419b1a47 /sbin/init
       - name: Install Chromium and certificate tools
         run: |
-          python3 -m pip install playwright==1.62.0
-          python3 -m playwright install --only-shell chromium
+          python3 -m venv "$RUNNER_TEMP/test-venv"
+          echo "$RUNNER_TEMP/test-venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/test-venv/bin/pip" install --only-binary=:all: playwright==1.62.0
+          "$RUNNER_TEMP/test-venv/bin/python" -m playwright install --only-shell chromium
           if ! command -v certutil >/dev/null; then sudo apt-get install -y libnss3-tools; fi
       - name: Verify HTTPS login, listening history, user isolation, backups and restart
         run: bash .github/tests/playtrail/install.sh
