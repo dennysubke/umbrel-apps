@@ -104,7 +104,7 @@ for phase in install restart admin; do
     umbrel apps.start.mutate --appId "$app"
   elif [[ $phase == restart ]]; then
     umbrel apps.setSettings.mutate --appId "$app" --environment \
-      '[{"name":"CANVIX_ADMIN_USERS","value":"studio"}]'
+      '[{"name":"CANVIX_ADMIN_USERS","value":"studio"},{"name":"CANVIX_MAX_MEDIA_MB","value":"64"},{"name":"CANVIX_UPLOAD_QUOTA_MB","value":"512"}]'
   fi
 done
 echo "Verified Canvix on $arch"

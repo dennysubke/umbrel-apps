@@ -50,6 +50,14 @@ with sync_playwright() as pw:
     assert user["admin"] == (phase == "admin")
     request("GET", "/api/admin/overview", status=200 if user["admin"] else 403)
 
+    max_mb, quota_mb = (64, 512) if phase == "admin" else (32, 256)
+    library = request("GET", "/api/media/library").json()
+    assert library["quotaBytes"] == quota_mb * 1024 * 1024
+    too_large = {"mime": "image/png", "size": max_mb * 1024 * 1024 + 1}
+    rejection = request("POST", "/api/media", too_large, 413).json()
+    assert f"{max_mb} MB" in rejection["error"]
+    print("Verified upload limit and account quota in MB", max_mb, quota_mb)
+
     if phase == "install":
         templates = request("GET", "/api/templates").json()
         poster = next(t for t in templates if t["slug"] == "coffee-brew")
